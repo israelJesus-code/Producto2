@@ -1,0 +1,9 @@
+{
+  "name": "soap-client-node",
+  "version": "1.0.0",
+  "description": "Cliente SOAP del servicio NumberConversion en Node.js",
+  "main": "app.js",
+  "dependencies": {
+    "soap": "^1.0.0"
+  }
+}
