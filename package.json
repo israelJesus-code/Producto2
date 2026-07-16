@@ -4,6 +4,6 @@
   "description": "Cliente SOAP del servicio NumberConversion en Node.js",
   "main": "app.js",
   "dependencies": {
-    "soap": "^1.0.0"
+    "written-number": "^0.11.0"
   }
 }
