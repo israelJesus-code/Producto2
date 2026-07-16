@@ -1,4 +1,6 @@
-// Versión 2 — Cliente SOAP + traducción inglés→español vía Google Translate API.
+// Versión 3 — Conversión nativa de número a letras en español con libicu (ICU).
+// Equivalente EXACTO a PHP's NumberFormatter("es", NumberFormatter::SPELLOUT).
+// Ambos usan la misma librería ICU (International Components for Unicode).
 //
 // Compilar:  cmake -B build && cmake --build build
 // Ejecutar:  ./build/app
@@ -7,88 +9,21 @@
 #include <iostream>
 #include <string>
 #include <sstream>
-#include <curl/curl.h>
+#include <unicode/rbnf.h>
+#include <unicode/unistr.h>
+#include <unicode/locid.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <unistd.h>
 
-static size_t writeCallback(void* ptr, size_t size, size_t nmemb, std::string* out) {
-    out->append(static_cast<char*>(ptr), size * nmemb);
-    return size * nmemb;
-}
-
-std::string httpGet(const std::string& url) {
-    std::string response;
-    CURL* curl = curl_easy_init();
-    if (!curl) return "";
-    struct curl_slist* headers = nullptr;
-    headers = curl_slist_append(headers, "User-Agent: Mozilla/5.0");
-    curl_easy_setopt(curl, CURLOPT_URL,            url.c_str());
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER,     headers);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,  writeCallback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA,      &response);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
-    curl_easy_perform(curl);
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
-    return response;
-}
-
-std::string urlEncode(const std::string& text) {
-    CURL* curl = curl_easy_init();
-    char* encoded = curl_easy_escape(curl, text.c_str(), static_cast<int>(text.size()));
-    std::string result(encoded);
-    curl_free(encoded);
-    curl_easy_cleanup(curl);
-    return result;
-}
-
-std::string soapNumberToWords(const std::string& n) {
-    const std::string url  = "https://www.dataaccess.com/webservicesserver/NumberConversion.wso";
-    const std::string body =
-        "<?xml version=\"1.0\" encoding=\"utf-8\"?>"
-        "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\">"
-        "<soap:Body><NumberToWords xmlns=\"http://www.dataaccess.com/webservicesserver/\">"
-        "<ubiNum>" + n + "</ubiNum></NumberToWords></soap:Body></soap:Envelope>";
-
-    std::string response;
-    CURL* curl = curl_easy_init();
-    struct curl_slist* headers = nullptr;
-    headers = curl_slist_append(headers, "Content-Type: text/xml; charset=utf-8");
-    headers = curl_slist_append(headers, "SOAPAction: \"\"");
-    curl_easy_setopt(curl, CURLOPT_URL,            url.c_str());
-    curl_easy_setopt(curl, CURLOPT_POSTFIELDS,     body.c_str());
-    curl_easy_setopt(curl, CURLOPT_HTTPHEADER,     headers);
-    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION,  writeCallback);
-    curl_easy_setopt(curl, CURLOPT_WRITEDATA,      &response);
-    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
-    curl_easy_perform(curl);
-
-
-    curl_easy_perform(curl);
-
-    curl_slist_free_all(headers);
-    curl_easy_cleanup(curl);
-
-    const std::string tag   = "<m:NumberToWordsResult>";
-    const std::string etag  = "</m:NumberToWordsResult>";
-    auto start = response.find(tag);
-    auto end   = response.find(etag);
-    if (start == std::string::npos || end == std::string::npos) return "Error en respuesta SOAP";
-    std::string result = response.substr(start + tag.size(), end - start - tag.size());
-    while (!result.empty() && (result.back() == ' ' || result.back() == '\n')) result.pop_back();
-    return result;
-}
-
-std::string traducirAEspanol(const std::string& texto) {
-    std::string encoded = urlEncode(texto);
-    std::string apiUrl  = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=" + encoded;
-    std::string json    = httpGet(apiUrl);
-    auto q1 = json.find('"');
-    if (q1 == std::string::npos) return texto;
-    auto q2 = json.find('"', q1 + 1);
-    if (q2 == std::string::npos) return texto;
-    return json.substr(q1 + 1, q2 - q1 - 1);
+std::string numeroALetras(long n) {
+    UErrorCode status = U_ZERO_ERROR;
+    icu::RuleBasedNumberFormat formatter(icu::URBNF_SPELLOUT, icu::Locale("es"), status);
+    icu::UnicodeString result;
+    formatter.format(static_cast<int64_t>(n), result, status);
+    std::string output;
+    result.toUTF8String(output);
+    return output;
 }
 
 std::string getQueryParam(const std::string& request, const std::string& param) {
@@ -112,7 +47,6 @@ void sendResponse(int sock, const std::string& body) {
 }
 
 int main() {
-    curl_global_init(CURL_GLOBAL_DEFAULT);
     int server = socket(AF_INET, SOCK_STREAM, 0);
     int opt = 1;
     setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
@@ -126,12 +60,11 @@ int main() {
         int client = accept(server, nullptr, nullptr);
         char buf[4096] = {};
         recv(client, buf, sizeof(buf) - 1, 0);
-        std::string n       = getQueryParam(std::string(buf), "n");
-        std::string ingles  = soapNumberToWords(n);
-        std::string espanol = traducirAEspanol(ingles);
-        sendResponse(client, espanol);
+        std::string nStr     = getQueryParam(std::string(buf), "n");
+        long n               = nStr.empty() ? 0 : std::stol(nStr);
+        std::string resultado = numeroALetras(n);
+        sendResponse(client, resultado);
         close(client);
     }
-    curl_global_cleanup();
     close(server);
 }
