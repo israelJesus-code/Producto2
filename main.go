@@ -1,15 +1,17 @@
-// Versión 1 — Cliente SOAP que consume el servicio NumberConversion y devuelve el número en inglés.
+// Versión 2 — Cliente SOAP + traducción inglés→español vía Google Translate API.
 //
 // Ejecución:  go run main.go
-// Prueba:     http://localhost:8000/?n=10  =>  "ten"
+// Prueba:     http://localhost:8000/?n=10  =>  "diez"
 
 package main
 
 import (
+	"encoding/json"
 	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 )
 
@@ -36,12 +38,9 @@ func numberToWords(n string) (string, error) {
   </soap:Body>
 </soap:Envelope>`, n)
 
-	req, err := http.NewRequest("POST",
+	req, _ := http.NewRequest("POST",
 		"https://www.dataaccess.com/webservicesserver/NumberConversion.wso",
 		strings.NewReader(soapBody))
-	if err != nil {
-		return "", err
-	}
 	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
 	req.Header.Set("SOAPAction", "")
 
@@ -51,16 +50,38 @@ func numberToWords(n string) (string, error) {
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", err
-	}
-
+	body, _ := io.ReadAll(resp.Body)
 	var env SOAPEnvelope
-	if err := xml.Unmarshal(body, &env); err != nil {
-		return "", err
-	}
+	xml.Unmarshal(body, &env)
 	return strings.TrimSpace(env.Body.Response.Result), nil
+}
+
+func traducirAEspanol(texto string) string {
+	encoded := url.QueryEscape(strings.TrimSpace(texto))
+	apiURL  := fmt.Sprintf("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=%s", encoded)
+
+	req, _ := http.NewRequest("GET", apiURL, nil)
+	req.Header.Set("User-Agent", "Mozilla/5.0")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return texto
+	}
+	defer resp.Body.Close()
+
+	body, _ := io.ReadAll(resp.Body)
+	var raw []interface{}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return texto
+	}
+	if arr1, ok := raw[0].([]interface{}); ok && len(arr1) > 0 {
+		if arr2, ok := arr1[0].([]interface{}); ok && len(arr2) > 0 {
+			if s, ok := arr2[0].(string); ok {
+				return s
+			}
+		}
+	}
+	return texto
 }
 
 func main() {
@@ -69,13 +90,14 @@ func main() {
 		if n == "" {
 			n = "0"
 		}
-		result, err := numberToWords(n)
+		ingles, err := numberToWords(n)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
+		espanol := traducirAEspanol(ingles)
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		fmt.Fprint(w, result)
+		fmt.Fprint(w, espanol)
 	})
 	fmt.Println("Servidor en http://localhost:8000/")
 	http.ListenAndServe(":8000", nil)
