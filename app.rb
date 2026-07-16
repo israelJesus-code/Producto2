@@ -1,27 +1,12 @@
-# Versión 2 — Cliente SOAP + traducción inglés→español vía Google Translate API.
+# Versión 3 — Conversión nativa de número a letras en español usando twitter_cldr (CLDR/ICU).
+# Equivalente a PHP's NumberFormatter("es", NumberFormatter::SPELLOUT).
 #
-# Instalación:  gem install savon  (Net::HTTP incluido en stdlib)
+# Instalación:  gem install twitter_cldr webrick
 # Ejecución:    ruby app.rb
 # Prueba:       http://localhost:8000/?n=10  =>  "diez"
 
-require 'savon'
+require 'twitter_cldr'
 require 'webrick'
-require 'net/http'
-require 'uri'
-require 'json'
-
-WSDL = 'https://www.dataaccess.com/webservicesserver/NumberConversion.wso?WSDL'
-
-def traducir_a_espanol(texto)
-  encoded = URI.encode_www_form_component(texto.strip)
-  url     = URI("https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=#{encoded}")
-  req     = Net::HTTP::Get.new(url)
-  req['User-Agent'] = 'Mozilla/5.0'
-  res = Net::HTTP.start(url.host, url.port, use_ssl: true) { |http| http.request(req) }
-  JSON.parse(res.body)[0][0][0]
-rescue StandardError
-  texto
-end
 
 server = WEBrick::HTTPServer.new(
   Port: 8000,
@@ -30,14 +15,11 @@ server = WEBrick::HTTPServer.new(
 )
 
 server.mount_proc '/' do |req, res|
-  n       = (req.query['n'] || '0').to_i
-  client  = Savon.client(wsdl: WSDL, log: false)
-  result  = client.call(:number_to_words, message: { ubi_num: n })
-  ingles  = result.body[:number_to_words_response][:number_to_words_result].strip
-  espanol = traducir_a_espanol(ingles)
+  n         = (req.query['n'] || '0').to_i
+  resultado = n.localize(:es).spellout.to_s
 
   res.content_type = 'text/plain; charset=utf-8'
-  res.body = espanol
+  res.body = resultado
 end
 
 trap('INT') { server.shutdown }
