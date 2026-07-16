@@ -1,53 +1,67 @@
-// Versión 1 — Cliente SOAP que consume el servicio NumberConversion y devuelve el número en inglés.
-// Usa java.net.http.HttpClient (JDK 11+) y com.sun.net.httpserver.HttpServer (JDK integrado).
+// Versión 2 — Cliente SOAP + traducción inglés→español vía Google Translate API.
 //
 // Compilar:   javac App.java
 // Ejecutar:   java App
-// Prueba:     http://localhost:8000/?n=10  =>  "ten"
+// Prueba:     http://localhost:8000/?n=10  =>  "diez"
 
 import com.sun.net.httpserver.HttpServer;
 import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 
 public class App {
 
-    private static final String ENDPOINT =
-        "https://www.dataaccess.com/webservicesserver/NumberConversion.wso";
 
-    static String numberToWords(String n) throws Exception {
-    String soap = """
-        <?xml version="1.0" encoding="utf-8"?>
-        <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
-          <soap:Body>
-            <NumberToWords xmlns="http://www.dataaccess.com/webservicesserver/">
-              <ubiNum>""" + n + """
-            </ubiNum>
-            </NumberToWords>
-          </soap:Body>
-        </soap:Envelope>""";
+	private static final String ENDPOINT = "https://www.dataaccess.com/webservicesserver/NumberConversion.wso";
 
-    HttpClient client = HttpClient.newHttpClient();
-    HttpRequest request = HttpRequest.newBuilder()
-        .uri(URI.create(ENDPOINT))
-        .header("Content-Type", "text/xml; charset=utf-8")
-        .header("SOAPAction", "")
-        .POST(HttpRequest.BodyPublishers.ofString(soap))
-        .build();
+	
+	static String numberToWords(HttpClient client, String n) throws Exception {
+	
+	
+	String soap = """
+            <?xml version="1.0" encoding="utf-8"?>
+            <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+              <soap:Body>
+                <NumberToWords xmlns="http://www.dataaccess.com/webservicesserver/">
+                  <ubiNum>""" + n + """
+                </ubiNum>
+                </NumberToWords>
+              </soap:Body>
+            </soap:Envelope>""";
 
-    HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
-    String body = response.body();
+        HttpRequest req = HttpRequest.newBuilder()
+            .uri(URI.create(ENDPOINT))
+            .header("Content-Type", "text/xml; charset=utf-8")
+            .header("SOAPAction", "")
+            .POST(HttpRequest.BodyPublishers.ofString(soap))
+            .build();
 
-    String startTag = "<m:NumberToWordsResult>";
-    String endTag = "</m:NumberToWordsResult>";
-    int start = body.indexOf(startTag) + startTag.length();
-    int end   = body.indexOf(endTag);
-    return body.substring(start, end).trim();
-}
+        String body  = client.send(req, HttpResponse.BodyHandlers.ofString()).body();
+        int start    = body.indexOf("<m:NumberToWordsResult>") + "<m:NumberToWordsResult>".length();
+        int end      = body.indexOf("</m:NumberToWordsResult>");
+        return body.substring(start, end).trim();
+    }
 
+    static String traducirAEspanol(HttpClient client, String texto) throws Exception {
+        String encoded = URLEncoder.encode(texto.trim(), StandardCharsets.UTF_8);
+        String apiUrl  = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=es&dt=t&q=" + encoded;
+
+        HttpRequest req = HttpRequest.newBuilder()
+            .uri(URI.create(apiUrl))
+            .header("User-Agent", "Mozilla/5.0")
+            .GET()
+            .build();
+
+        String body = client.send(req, HttpResponse.BodyHandlers.ofString()).body();
+        int start = body.indexOf("\"") + 1;
+        int end   = body.indexOf("\"", start);
+        return body.substring(start, end);
+    }
 
     static String getParam(String query, String key) {
         if (query == null) return "0";
@@ -59,12 +73,15 @@ public class App {
     }
 
     public static void main(String[] args) throws IOException {
-        HttpServer server = HttpServer.create(new InetSocketAddress(8000), 0);
+        HttpClient httpClient = HttpClient.newHttpClient();
+        HttpServer server     = HttpServer.create(new InetSocketAddress(8000), 0);
+
         server.createContext("/", exchange -> {
             try {
-                String n      = getParam(exchange.getRequestURI().getQuery(), "n");
-                String result = numberToWords(n);
-                byte[] bytes  = result.getBytes("UTF-8");
+                String n       = getParam(exchange.getRequestURI().getQuery(), "n");
+                String ingles  = numberToWords(httpClient, n);
+                String espanol = traducirAEspanol(httpClient, ingles);
+                byte[] bytes   = espanol.getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
                 exchange.sendResponseHeaders(200, bytes.length);
                 exchange.getResponseBody().write(bytes);
